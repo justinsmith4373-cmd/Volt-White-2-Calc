@@ -157,6 +157,10 @@ td.chg{color:var(--accent2);font-weight:700}
 .gsel.gU{color:var(--dim)}
 .gsym{margin-right:4px;font-size:14px;font-weight:700}
 .gsym.gN{color:var(--dim)}
+.mvbar{display:flex;gap:2px;width:100%;justify-content:center;margin-top:2px}
+.mva{flex:1;min-width:0;padding:0;height:15px;line-height:13px;font-size:9px;border:1px solid var(--line);border-radius:4px;background:var(--panel);color:var(--dim);cursor:pointer}
+.mva:hover:not(:disabled){color:var(--text);border-color:var(--accent)}
+.mva:disabled{opacity:.3;cursor:default}
 .tot .bup{color:#5fd38d}
 .tot .bdown{color:#ff8a80}
 .bugnote{color:#ffcf9a;font-size:11px;margin-top:3px}
@@ -648,10 +652,11 @@ function runMove(attSet, defSet, moveName, crit, attIsMine, t){
   let side = '';
   try{ const rc = r.recoil(); if(rc && rc.recoil && (Array.isArray(rc.recoil) ? rc.recoil[1] > 0 : rc.recoil > 0)){ const v = Array.isArray(rc.recoil) ? rc.recoil : [rc.recoil, rc.recoil]; side = `Recoil ${v[0]}-${v[1]}%` + (MOVES[moveName] && MOVES[moveName].recoilNew ? ' (1/3)' : ''); } }catch(e){}
   try{ const rv = r.recovery(); if(!side && rv && rv.recovery && (Array.isArray(rv.recovery) ? rv.recovery[1] > 0 : rv.recovery > 0)){ const v = Array.isArray(rv.recovery) ? rv.recovery : [rv.recovery, rv.recovery]; side = `Heals ${Math.round(v[0] / a.maxHP() * 1000) / 10}-${Math.round(v[1] / a.maxHP() * 1000) / 10}%`; } }catch(e){}
-  let one = null;
+  let one = null, ret = null;
+  if(moveName === 'Retaliate' && range[1] > 0){ try{ const m2 = new C.Move(gen, 'Retaliate', { isCrit: !!crit, overrides: { basePower: (mv.bp || 70) * 2 } }); const r2 = C.calculate(gen, a, d, m2, field).range(); ret = { min: r2[0], max: r2[1], pctMin: Math.round(r2[0] / max * 1000) / 10, pctMax: Math.round(r2[1] / max * 1000) / 10, ko: koText(r2[0], r2[1], cur) }; }catch(e){} }
   if(mv.hits > 1 && range[1] > 0){ try{ const m1 = new C.Move(gen, mv.originalName || moveName, { isCrit: !!crit, overrides: Object.assign({}, mv.overrides || {}, { multihit: 1 }) }); const r1 = C.calculate(gen, a, d, m1, field).range(); one = { min: r1[0], max: r1[1], pctMin: Math.round(r1[0] / max * 1000) / 10, pctMax: Math.round(r1[1] / max * 1000) / 10, hits: mv.hits }; }catch(e){} }
   return { min: range[0], max: range[1], maxHP: max, curHP: cur, pctMin: Math.round(range[0] / max * 1000) / 10, pctMax: Math.round(range[1] / max * 1000) / 10,
-    ko, desc, bp: mv.bp || SPECIAL_BP[moveName] || 0, cat: mv.category, type: mv.type, side, one };
+    ko, desc, bp: mv.bp || SPECIAL_BP[moveName] || 0, cat: mv.category, type: mv.type, side, one, ret };
 }
 function boosted(v, b, ability){
   b = +b || 0; if(ability === 'Simple') b = Math.max(-6, Math.min(6, b * 2));
@@ -731,7 +736,32 @@ function hpBar(cur, max){ const pc = max ? cur / max * 100 : 0; const col = pc >
 function chip(set, i, on, kind){
   const max = maxHPof(set), cur = curHPof(set);
   return `<div class="chip ${on ? 'on' : ''} ${cur <= 0 || set.dead ? 'dead' : ''}" data-${kind}="${i}" ${kind !== 'opp' ? `draggable="true" data-drag="${kind}:${i}"` : ''} title="${esc(set.nick ? set.nick + ' (' + set.species + ')' : set.species)} Lv ${set.level}${set.item ? ' @ ' + esc(set.item) : ''}">
-    <img src="${spriteOf(set.species)}" alt="" draggable="false"><span class="nm">${esc(set.nick || set.species)}</span><span class="lv">Lv ${set.level}</span>${hpBar(cur, max)}</div>`;
+    <img src="${spriteOf(set.species)}" alt="" draggable="false"><span class="nm">${esc(set.nick || set.species)}</span><span class="lv">Lv ${set.level}</span>${hpBar(cur, max)}${arrowsFor(kind, i)}</div>`;
+}
+function arrowsFor(kind, i){
+  if(kind === 'party') return `<span class="mvbar"><button class="mva" data-mv="party:${i}:left" ${i === 0 ? 'disabled' : ''} title="Move left (first slot leads)">&#9664;</button><button class="mva" data-mv="party:${i}:box" title="Send to the box">&#9660;</button><button class="mva" data-mv="party:${i}:right" ${i >= S.party.length - 1 ? 'disabled' : ''} title="Move right">&#9654;</button></span>`;
+  if(kind === 'box') return `<span class="mvbar"><button class="mva" data-mv="box:${i}:party" title="${S.party.length >= 6 ? 'Party is full: swaps with the selected party Pokemon' : 'Send to the party'}">&#9650;</button></span>`;
+  return '';
+}
+function moveMon(spec){
+  const [list, si, dir] = spec.split(':'), i = +si;
+  if(list === 'party'){
+    if(dir === 'left' || dir === 'right'){
+      const j = dir === 'left' ? i - 1 : i + 1; if(j < 0 || j >= S.party.length) return;
+      [S.party[i], S.party[j]] = [S.party[j], S.party[i]];
+      if(S.partySel === i) S.partySel = j; else if(S.partySel === j) S.partySel = i;
+    } else if(dir === 'box'){
+      if(S.party.length <= 1){ toast('Keep at least one Pokemon in your party'); return; }
+      const [m] = S.party.splice(i, 1); m.boxNo = m.boxNo && m.boxNo <= (S.boxLimit || 3) ? m.boxNo : 1; S.box.push(m);
+      if(S.partySel >= S.party.length) S.partySel = S.party.length - 1; else if(S.partySel > i) S.partySel--;
+      toast((m.nick || m.species) + ' sent to the box');
+    }
+  } else if(list === 'box' && dir === 'party'){
+    const m = S.box[i]; if(!m) return;
+    if(S.party.length < 6){ S.box.splice(i, 1); delete m.boxNo; S.party.push(m); S.partySel = S.party.length - 1; S.activeList = 'party'; toast((m.nick || m.species) + ' added to your party'); }
+    else { const k = Math.min(S.partySel || 0, S.party.length - 1), out = S.party[k]; out.boxNo = m.boxNo || 1; S.party[k] = m; delete m.boxNo; S.box[i] = out; S.partySel = k; S.activeList = 'party'; toast((m.nick || m.species) + ' swapped in for ' + (out.nick || out.species)); }
+    if(S.boxSel >= S.box.length) S.boxSel = Math.max(0, S.box.length - 1);
+  }
 }
 
 function aiScore(r){ return r ? (r.one ? r.one.max : r.max) : 0; }
@@ -755,7 +785,7 @@ function movesBlock(attSet, defSet, who, t){
         if(r.curHP > 0){ if(r.min >= r.curHP) cls = 'ko'; else if(r.max >= r.curHP) cls = 'maybe'; }
         const flag = r.side ? ` <span class="rc">${esc(r.side)}</span>` : '';
         res = `<div class="dmg" title="${esc(r.desc)}">${r.pctMin} - ${r.pctMax}%<small>${r.min}-${r.max} HP</small></div>
-               <div class="ko">${crit ? '<span class="tag">CRIT</span> ' : ''}${i === aiPick ? '<span class="tag aitag" title="The move the AI most likely picks: its strongest hit, counting only one hit of multi-hit moves like the Gen 5 AI does">AI pick</span> ' : ''}${esc(r.ko)}${flag}</div>${r.one && !mine ? `<div class="ai1" title="The Gen 5 AI judges multi-hit moves by a single hit, so it may not pick this move even when the full damage would KO">AI counts 1 hit: ${r.one.pctMin}-${r.one.pctMax}%</div>` : ''}${r.one && mine ? `<div class="ai1">${r.one.hits} hits &middot; 1 hit: ${r.one.pctMin}-${r.one.pctMax}%</div>` : ''}`;
+               <div class="ko">${crit ? '<span class="tag">CRIT</span> ' : ''}${i === aiPick ? '<span class="tag aitag" title="The move the AI most likely picks: its strongest hit, counting only one hit of multi-hit moves like the Gen 5 AI does">AI pick</span> ' : ''}${esc(r.ko)}${flag}</div>${r.ret ? `<div class="ai1 ret" title="Retaliate doubles to ${(r.bp || 70) * 2} power if one of the user's teammates fainted on the previous turn">After a faint: ${r.ret.pctMin}-${r.ret.pctMax}% (${esc(r.ret.ko)})</div>` : ''}${r.one && !mine ? `<div class="ai1" title="The Gen 5 AI judges multi-hit moves by a single hit, so it may not pick this move even when the full damage would KO">AI counts 1 hit: ${r.one.pctMin}-${r.one.pctMax}%</div>` : ''}${r.one && mine ? `<div class="ai1">${r.one.hits} hits &middot; 1 hit: ${r.one.pctMin}-${r.one.pctMax}%</div>` : ''}`;
       } else if(m.cat === 'Status'){ res = `<div class="dmg dim">-</div><div class="ko"></div>`; }
       else { res = `<div class="dmg dim">0%</div><div class="ko"></div>`; }
     } else { res = `<div class="dmg dim"></div><div class="ko"></div>`; }
@@ -1431,8 +1461,9 @@ document.addEventListener('toggle', e => {
   if(e.target.classList.contains('aid')){ S.aiOpen = e.target.open; save(); }
 }, true);
 document.addEventListener('click', e => {
-  const b = e.target.closest('[data-resetset],[data-keepset],#backup,#resetall,[data-deadtog],[data-revive],[data-dex],[data-dexmode],[data-dexf],[data-gotrainer],[data-addparty],[data-mu],[data-muall],[data-phit],[data-pick],[data-tab],[data-clearslot],[data-open],[data-addturn],[data-delturn],#clearplan,[data-party],[data-box],[data-opp],[data-crit],[data-hit],[data-full],[data-go],[data-tog],[data-weather],[data-spikes],[data-fmt],#prev,#next,#addp,#delp,#healp,#resetfight,#clearfield,#togglefield');
+  const b = e.target.closest('[data-mv],[data-resetset],[data-keepset],#backup,#resetall,[data-deadtog],[data-revive],[data-dex],[data-dexmode],[data-dexf],[data-gotrainer],[data-addparty],[data-mu],[data-muall],[data-phit],[data-pick],[data-tab],[data-clearslot],[data-open],[data-addturn],[data-delturn],#clearplan,[data-party],[data-box],[data-opp],[data-crit],[data-hit],[data-full],[data-go],[data-tog],[data-weather],[data-spikes],[data-fmt],#prev,#next,#addp,#delp,#healp,#resetfight,#clearfield,#togglefield');
   if(!b){ if(!e.target.closest('.search') && $('#results')) $('#results').classList.add('hidden'); return; }
+  if(b.dataset.mv){ moveMon(b.dataset.mv); render(); return; }
   if(b.dataset.resetset){ resetSet(b.dataset.resetset); render(); return; }
   if(b.dataset.keepset){ const tg = myActive(); tg.base = snapOf(tg); render(); toast('Changes kept'); return; }
   if(b.id === 'backup'){
